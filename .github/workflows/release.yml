@@ -39,7 +39,8 @@ jobs:
         run: |
           # Stage the addon inside a folder so Blender installs it correctly
           mkdir -p build/TextureSharing
-          # Copy source files, excluding dev/test cruft
+          # Copy source files, excluding dev/test cruft.
+          # /dev/ holds developer helpers (test sender, matrix tests); never shipped.
           rsync -a \
             --exclude='.git' \
             --exclude='.github' \
@@ -50,6 +51,7 @@ jobs:
             --exclude='*.blend1' \
             --exclude='.DS_Store' \
             --exclude='build' \
+            --exclude='/dev/' \
             ./ build/TextureSharing/
           cd build
           zip -r "TextureSharing-${GITHUB_REF_NAME}.zip" TextureSharing
