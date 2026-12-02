@@ -75,8 +75,9 @@ class OMTServer(FrameBufferSharingServer):
 		# Reshape to (height, width, 4) RGBA
 		frame = flat_np.reshape(self.height, self.width, 4)
 
-		# If texture is flipped, flip it vertically while preserving RGBA channels
-		if is_flipped:
+		# OMT frames go top row first, but the GPU readback starts with the bottom
+		# row, so flip by default; "Flip texture" sends it the other way round
+		if not is_flipped:
 			frame = np.flip(frame, axis=0)
 
 		# Convert RGBA to BGRA, which is what send_video expects for packed formats.

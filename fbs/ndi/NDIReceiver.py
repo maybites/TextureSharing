@@ -10,6 +10,20 @@ import numpy as np
 from ..FrameBufferSharingClient import FrameBufferSharingClient
 from ..fast_upload import ImageUploader, FrameClock, POLL_INTERVAL
 
+import time
+
+# how long setup() waits for the source to connect before carrying on
+CONNECT_TIMEOUT = 5.0
+
+
+def _unpadded(vf, width, height):
+	# NDI pads each row to its line stride; drop the extra bytes (a view, no copy).
+	# Without this, widths that aren't a multiple of 8 failed to reshape.
+	# (Suggested and tested by maybites in the review of #70.)
+	stride = vf.get_line_stride()
+	rows = vf.get_array()[: height * stride].reshape(height, stride)
+	return rows[:, : width * 4]
+
 class NDIReceiver(FrameBufferSharingClient):
 	def __init__(self, name: str = "NDIReceiver"):
 		super().__init__(name)
@@ -19,7 +33,7 @@ class NDIReceiver(FrameBufferSharingClient):
 		self.uploader = ImageUploader()
 		self.clock = FrameClock()
 
-	# live numbers for the panel
+	# live numbers (not shown in the panel yet; handy for testing and a future readout)
 	@property
 	def fps(self):
 		return self.uploader.fps
@@ -45,9 +59,14 @@ class NDIReceiver(FrameBufferSharingClient):
 				self.receiver.set_source(source)
 				self.source = source
 				
-				# Wait for connection
+				# Wait for the connection, but not forever: a source that never
+				# connects would otherwise freeze Blender here
+				deadline = time.perf_counter() + CONNECT_TIMEOUT
 				while not self.receiver.is_connected():
-					pass
+					if time.perf_counter() > deadline:
+						logging.warning(f"NDI source '{self.name}' did not connect within {CONNECT_TIMEOUT:.0f} s; frames will show up once it does")
+						break
+					time.sleep(0.01)
 
 	def has_new_frame(self) -> bool:
 		if not self.receiver:
@@ -68,7 +87,7 @@ class NDIReceiver(FrameBufferSharingClient):
 		if not self.video_frame:
 			return
 		width, height = self.video_frame.get_resolution()
-		self.uploader.upload(target_image, self.video_frame.get_array(), width, height)
+		self.uploader.upload(target_image, _unpadded(self.video_frame, width, height), width, height)
 
 	def timer_call(self, item):
 		if item.enable != 1:
@@ -88,7 +107,7 @@ class NDIReceiver(FrameBufferSharingClient):
 			return POLL_INTERVAL
 
 		width, height = vf.get_resolution()
-		self.uploader.upload(image, vf.get_array(), width, height, flip=item.is_flipped)
+		self.uploader.upload(image, _unpadded(vf, width, height), width, height, flip=item.is_flipped)
 		return POLL_INTERVAL
 
 	def can_memory_buffer(self) -> bool:

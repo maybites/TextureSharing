@@ -183,9 +183,16 @@ class TEXS_PT_Receiving(bpy.types.Panel):
                     image_row = colData.row(align = True)
                     image_row.prop(item, 'texs_image',text='')
 
-                    colLabel.label(text='Rate')
-                    image_row = colData.row(align = True)
-                    image_row.prop(item, 'refresh_rate', text='')
+                    # NDI and OMT check for new frames on their own (see fbs/fast_upload.py),
+                    # so Rate only applies to Spout/Syphon
+                    if item.streaming_type not in ('NDI', 'OMT'):
+                        colLabel.label(text='Rate')
+                        image_row = colData.row(align = True)
+                        image_row.prop(item, 'refresh_rate', text='')
+
+                    colLabel.label(text='Flip')
+                    flip_row = colData.row(align = True)
+                    flip_row.prop(item, 'is_flipped', text='Flip vertically')
 
                     colLabel.label(text='Type')
                     image_row = colData.row(align = True)

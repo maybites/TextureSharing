@@ -30,13 +30,29 @@ SLOW_CHECK_TICKS = 120
 _SCALE = np.float32(1.0 / 255.0)
 
 
+def _tree_uses(tree, image, seen):
+    """True if a node tree, or a node group inside it, uses the image."""
+    if tree is None or tree.name in seen:
+        return False
+    seen.add(tree.name)
+    for node in tree.nodes:
+        if getattr(node, "image", None) == image:
+            return True
+        if _tree_uses(getattr(node, "node_tree", None), image, seen):
+            return True
+    return False
+
+
 def objects_using(image):
+    """Objects whose materials use the image, also inside node groups.
+
+    Not covered: images used by the world or by geometry nodes.
+    """
     names = []
     for ob in bpy.data.objects:
         for slot in getattr(ob, "material_slots", []):
             mat = slot.material
-            if mat and mat.node_tree and any(
-                    getattr(n, "image", None) == image for n in mat.node_tree.nodes):
+            if mat and _tree_uses(mat.node_tree, image, set()):
                 names.append(ob.name)
                 break
     return names
@@ -70,7 +86,7 @@ class ImageUploader:
         self._u8 = None
         self._users = []
         self._ticks = 0
-        # live numbers for the panel
+        # live numbers (not shown in the panel yet; handy for testing and a future readout)
         self.path = "CPU"
         self.frames = 0
         self.fps = 0.0
@@ -90,8 +106,8 @@ class ImageUploader:
     def upload(self, image, pixels, width, height, flip=False, bgra=False):
         """Write one frame into the image.
 
-        pixels: 8-bit RGBA (or BGRA with bgra=True), width*height*4 values,
-        top row first (how NDI and OMT deliver frames). The image comes out the
+        pixels: 8-bit RGBA (or BGRA with bgra=True) holding width*height*4 values,
+        flat or as rows, top row first (how NDI and OMT deliver frames). The image comes out the
         right way up; flip=True turns it upside down.
         """
         if tuple(image.size) != (width, height):

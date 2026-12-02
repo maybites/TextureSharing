@@ -14,7 +14,7 @@ class OMTReceiver(FrameBufferSharingClient):
 		self.video_frame = None
 		self.uploader = ImageUploader()
 
-	# live numbers for the panel
+	# live numbers (not shown in the panel yet; handy for testing and a future readout)
 	@property
 	def fps(self):
 		return self.uploader.fps
