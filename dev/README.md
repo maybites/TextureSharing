@@ -43,14 +43,15 @@ you need from them. This folder is not part of the release zip
    ```
    macOS user config dir: `~/Library/Application Support/Blender`. Skip
    `--prefs-from` if the file does not exist.
-2. Run the matrix on master and on the PR, and compare:
+2. Run both matrices on master and on the PR, and compare:
    ```sh
    python3 dev/test_receive.py --blender "<blender>"                                  # master
    python3 dev/test_receive.py --blender "<blender>" --addon ~/BlenderReview/pr-<nr>/<module>
+   python3 dev/test_send.py    --blender "<blender>"                                  # master
+   python3 dev/test_send.py    --blender "<blender>" --addon ~/BlenderReview/pr-<nr>/<module>
    ```
    Add cases where the PR needs them (`--sizes`, `--protocols`, `--seconds`), or
-   write an extra test next to it if the PR touches something the matrix can't
-   reach (e.g. sending).
+   write an extra test next to them if the PR touches something they can't reach.
 3. Report a short table: claim → result (with numbers), plus anything that failed.
 
 ## Step 3/5 – Live test in Blender
@@ -112,8 +113,9 @@ python3 dev/review_pr.py clean <nr>      # refuses if the worktree has changes; 
 | `review_pr.py` | `setup <nr>` creates/updates `~/BlenderReview/pr-<nr>/` (`--root` or `$REVIEW_ROOT` to change), `clean <nr>`, `list` |
 | `review_hook.py` | Copied into the profile's `scripts/startup/` by `setup`; writes `review/status.json`, `review/blender.log`, screenshots, and adds the **Review** chat tab |
 | `chat.py` | Agent side of the chat: `<nr> say "…"`, `<nr> wait [--timeout s]` (exit 2 on timeout), `<nr> read`, `<nr> log` |
-| `sender.py` | NDI/OMT test source, 60 fps, top half red / bottom half blue: `<blender-python> -I dev/sender.py ndi|omt [seconds] [w] [h]`, source name `texshare_test_ndi|omt` |
-| `test_receive.py` | Headless NDI/OMT loopback matrix (protocol × size): exceptions, frames, size, orientation; exit 1 on failure |
+| `sender.py` | NDI/OMT test source, 60 fps, top half red / bottom half blue: `<blender-python> dev/sender.py ndi|omt [seconds] [w] [h]`, source name `texshare_test_ndi|omt` |
+| `test_receive.py` | Headless NDI/OMT **receive** matrix (protocol × size): the add-on's receivers against `sender.py`; exceptions, frames, size, orientation; exit 1 on failure |
+| `test_send.py` | Headless NDI/OMT **send** matrix (protocol × size × Flip texture): the add-on's senders render a test image off-screen, an independent receiver checks frames, size, orientation; exit 1 on failure |
 
 `<blender-python>`: `"<blender>" -b --python-expr "import sys; print(sys.executable)"`.
 
@@ -147,6 +149,9 @@ code is visible.
 - NDI pads image rows to a multiple of 32 bytes; always test a width that is not
   a multiple of 8 (the matrix includes 558×292).
 - Background Blender has no viewport: EEVEE refresh and UI only show in the live test.
+  Off-screen GPU rendering works in background mode after `gpu.init()` (used by `test_send.py`).
+- The add-on's pip installs can land in the user site-packages (Windows); the
+  test scripts add it to `sys.path`. Don't start them with `python -I`.
 - Blender does not let scripts switch the active sidebar tab; the maintainer
   has to click **Review** once.
 - Tested on macOS with Blender 5.2. `review_pr.py` and `chat.py` are plain Python

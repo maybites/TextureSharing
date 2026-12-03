@@ -20,6 +20,15 @@ import json
 import sys
 
 
+def _user_site():
+    # The add-on's pip installs can land in the user site-packages
+    # (e.g. %APPDATA%\\Python\\Python313\\site-packages on Windows)
+    import site
+    p = site.getusersitepackages()
+    if p not in sys.path:
+        sys.path.append(p)
+
+
 # ------------------------------------------------------------ inside Blender
 
 def receive(addon, kind, secs):
@@ -28,6 +37,7 @@ def receive(addon, kind, secs):
     import bpy
     import numpy as np
 
+    _user_site()
     sys.path.insert(0, addon)
     from fbs.FrameBufferSharingClient import FrameBufferSharingClient
 
@@ -125,7 +135,7 @@ def drive():
     for kind in args.protocols.split(","):
         for size in args.sizes.split(","):
             w, h = (int(v) for v in size.split("x"))
-            sender = subprocess.Popen([pyexe, "-I", str(here / "sender.py"), kind,
+            sender = subprocess.Popen([pyexe, str(here / "sender.py"), kind,
                                        str(args.seconds + 30), str(w), str(h)],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
@@ -164,10 +174,10 @@ def drive():
             failed += not ok
             # the add-on before PR #70 has no frame counter: estimate from call time
             fps = res.get("fps")
-            if res.get("error") or not res.get("call_median_ms"):
-                fps = "-"
-            elif fps is not None:
+            if fps is not None:
                 fps = f"{fps:.1f}"
+            elif res.get("error") or not res.get("call_median_ms"):
+                fps = "-"
             else:
                 fps = f"~{1000 / res['call_median_ms']:.1f}"
             print(f"{kind + ' ' + size:<16} {'PASS' if ok else 'FAIL':<6} {fps:>6} "

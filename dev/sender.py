@@ -2,16 +2,21 @@
 
 Run with a Python that has cyndilib / cyomtlib (e.g. Blender's bundled Python):
 
-    <blender-python> -I dev/sender.py ndi|omt [seconds] [width] [height]
+    <blender-python> dev/sender.py ndi|omt [seconds] [width] [height]
 
 Sends at 60 fps: top half red, bottom half blue (top row first, as NDI/OMT
 expect), so a receiver can check orientation and colour order. The source
 name is texshare_test_ndi / texshare_test_omt.
 """
 
+import site
 import sys
 import time
 from fractions import Fraction
+
+# the add-on's pip installs can land in the user site-packages (e.g. on Windows)
+if site.getusersitepackages() not in sys.path:
+    sys.path.append(site.getusersitepackages())
 
 import numpy as np
 
