@@ -98,8 +98,9 @@ class NDIServer(FrameBufferSharingServer):
         if flat_np.strides[-1] != flat_np.itemsize:
             flat_np = flat_np.transpose()
 
-        # If texture is flipped, flip it vertically while preserving RGBA channels
-        if is_flipped:
+        # NDI frames go top row first, but the GPU readback starts with the bottom
+        # row, so flip by default; "Flip texture" sends it the other way round
+        if not is_flipped:
             # Reshape to (height, width, 4) to maintain RGBA channels
             flat_np = flat_np.reshape(self.height, self.width, 4)
             # Flip only the height dimension

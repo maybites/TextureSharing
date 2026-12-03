@@ -8,6 +8,21 @@ import logging
 import numpy as np
 
 from ..FrameBufferSharingClient import FrameBufferSharingClient
+from ..fast_upload import ImageUploader, FrameClock, POLL_INTERVAL
+
+import time
+
+# how long setup() waits for the source to connect before carrying on
+CONNECT_TIMEOUT = 5.0
+
+
+def _unpadded(vf, width, height):
+	# NDI pads each row to its line stride; drop the extra bytes (a view, no copy).
+	# Without this, widths that aren't a multiple of 8 failed to reshape.
+	# (Suggested and tested by maybites in the review of #70.)
+	stride = vf.get_line_stride()
+	rows = vf.get_array()[: height * stride].reshape(height, stride)
+	return rows[:, : width * 4]
 
 class NDIReceiver(FrameBufferSharingClient):
 	def __init__(self, name: str = "NDIReceiver"):
@@ -15,6 +30,17 @@ class NDIReceiver(FrameBufferSharingClient):
 		self.receiver = None
 		self.source = None
 		self.video_frame = None
+		self.uploader = ImageUploader()
+		self.clock = FrameClock()
+
+	# live numbers (not shown in the panel yet; handy for testing and a future readout)
+	@property
+	def fps(self):
+		return self.uploader.fps
+
+	@property
+	def path(self):
+		return self.uploader.path
 
 	def setup(self, servers):
 		for source in servers:
@@ -33,9 +59,14 @@ class NDIReceiver(FrameBufferSharingClient):
 				self.receiver.set_source(source)
 				self.source = source
 				
-				# Wait for connection
+				# Wait for the connection, but not forever: a source that never
+				# connects would otherwise freeze Blender here
+				deadline = time.perf_counter() + CONNECT_TIMEOUT
 				while not self.receiver.is_connected():
-					pass
+					if time.perf_counter() > deadline:
+						logging.warning(f"NDI source '{self.name}' did not connect within {CONNECT_TIMEOUT:.0f} s; frames will show up once it does")
+						break
+					time.sleep(0.01)
 
 	def has_new_frame(self) -> bool:
 		if not self.receiver:
@@ -55,20 +86,29 @@ class NDIReceiver(FrameBufferSharingClient):
 	def apply_frame_to_image(self, target_image: bpy.types.Image):
 		if not self.video_frame:
 			return
-
-		# Get frame dimensions
 		width, height = self.video_frame.get_resolution()
-	
-		# Update image dimensions if needed
-		if (target_image.generated_height != height or target_image.generated_width != width):
-			target_image.scale(width, height)
+		self.uploader.upload(target_image, _unpadded(self.video_frame, width, height), width, height)
 
-		# Convert frame data to numpy array and normalize
-		# Use the native get_array() method for better performance
-		norm_texture = self.video_frame.get_array().astype(np.float32) / 255.0
+	def timer_call(self, item):
+		if item.enable != 1:
+			return None
+		image = item.texs_image
+		self.uploader.tick(image)
+		if not self.receiver:
+			return POLL_INTERVAL
 
-		# Apply frame data
-		target_image.pixels = norm_texture
+		# frame sync always hands back a frame, repeating the last one until a
+		# new one arrives, so use its timestamp to upload each frame only once
+		self.receiver.frame_sync.capture_video()
+		vf = self.receiver.frame_sync.video_frame
+		if vf is None or vf.get_data_size() <= 0:
+			return POLL_INTERVAL
+		if not self.clock.is_new(vf.get_timestamp_posix()):
+			return POLL_INTERVAL
+
+		width, height = vf.get_resolution()
+		self.uploader.upload(image, _unpadded(vf, width, height), width, height, flip=item.is_flipped)
+		return POLL_INTERVAL
 
 	def can_memory_buffer(self) -> bool:
 		return False
@@ -80,5 +120,7 @@ class NDIReceiver(FrameBufferSharingClient):
 		logging.warning("NDI does not support memory buffer. Could not read memory buffer.")
 
 	def release(self):
+		# cyndilib's Receiver has no context-manager exit; disconnect() closes it
 		if self.receiver:
-			self.receiver.__exit__(None, None, None)
+			self.receiver.disconnect()
+			self.receiver = None
