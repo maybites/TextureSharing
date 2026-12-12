@@ -324,6 +324,131 @@ class TEXS_OT_ItemDelete(bpy.types.Operator):
         bpy.context.scene.TEXS_imgs.remove(self.index)
         return {'RUNNING_MODAL'}
 
+def receiver_client(item):
+    """The running receiver of a settings item (has .fps, and .path for Spout), or None."""
+    return db_clientInstances.get(item.dbID)
+
+#######################################
+#   LIVE VIEW IN THE IMAGE/UV EDITOR  #
+#######################################
+# GPU receive writes frames straight into the image's GPU texture. The Image/UV
+# editor draws its own copy made from the CPU pixels, so it would sit still.
+# While a receiver runs on the GPU, draw its live texture over the editor's copy,
+# then draw the UV edges again so they stay visible.
+
+import bmesh
+from gpu_extras.batch import batch_for_shader
+
+_live_view_handle = None
+_live_shader = None
+_uv_cache = {"time": 0.0, "lines": []}
+UV_REFRESH_SECONDS = 0.1
+
+def _live_view_shader():
+    global _live_shader
+    if _live_shader is None:
+        iface = gpu.types.GPUStageInterfaceInfo("texs_live_iface")
+        iface.smooth('VEC2', "uv")
+        info = gpu.types.GPUShaderCreateInfo()
+        info.push_constant('MAT4', "ModelViewProjectionMatrix")
+        info.sampler(0, 'FLOAT_2D', "image")
+        info.vertex_in(0, 'VEC2', "pos")
+        info.vertex_in(1, 'VEC2', "texCoord")
+        info.vertex_out(iface)
+        info.fragment_out(0, 'VEC4', "fragColor")
+        info.vertex_source(
+            "void main() { uv = texCoord;"
+            " gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }")
+        # the texture is sampled as linear light; the editor expects display (sRGB) values
+        info.fragment_source(
+            "vec3 to_srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055,"
+            " step(vec3(0.0031308), c)); }"
+            " void main() { vec4 t = texture(image, uv); fragColor = vec4(to_srgb(t.rgb), 1.0); }")
+        _live_shader = gpu.shader.create_from_info(info)
+        del iface, info
+    return _live_shader
+
+def _gpu_receiving_image_names():
+    names = set()
+    scene = bpy.context.scene
+    for item in getattr(scene, "TEXS_imgs", []):
+        if item.enable and item.texs_image is not None:
+            client = db_clientInstances.get(item.dbID)
+            if getattr(client, "path", "") == "GPU":
+                names.add(item.texs_image.name)
+    return names
+
+def _uv_edge_lines(context):
+    now = time.perf_counter()
+    if now - _uv_cache["time"] < UV_REFRESH_SECONDS:
+        return _uv_cache["lines"]
+    lines = []
+    sync = context.scene.tool_settings.use_uv_select_sync
+    for ob in context.objects_in_mode_unique_data:
+        if ob.type != 'MESH':
+            continue
+        bm = bmesh.from_edit_mesh(ob.data)
+        uv = bm.loops.layers.uv.active
+        if uv is None:
+            continue
+        for face in bm.faces:
+            if face.hide or not (sync or face.select):
+                continue
+            loops = face.loops
+            n = len(loops)
+            for i in range(n):
+                a = loops[i][uv].uv
+                b = loops[(i + 1) % n][uv].uv
+                lines.append((a.x, a.y))
+                lines.append((b.x, b.y))
+    _uv_cache["time"], _uv_cache["lines"] = now, lines
+    return lines
+
+def _draw_live_view():
+    context = bpy.context
+    space = context.space_data
+    image = getattr(space, "image", None)
+    if image is None or image.name not in _gpu_receiving_image_names():
+        return
+    try:
+        texture = gpu.texture.from_image(image)
+    except Exception:
+        return
+    mvp = gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix()
+    shader = _live_view_shader()
+    quad = ((0, 0), (1, 0), (1, 1), (0, 1))
+    batch = batch_for_shader(shader, 'TRI_FAN', {"pos": quad, "texCoord": quad})
+    shader.bind()
+    shader.uniform_float("ModelViewProjectionMatrix", mvp)
+    shader.uniform_sampler("image", texture)
+    batch.draw(shader)
+
+    # our picture covers Blender's UV overlay, so draw the UV edges again
+    if context.mode == 'EDIT_MESH' and space.mode == 'UV':
+        lines = _uv_edge_lines(context)
+        if lines:
+            line_shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+            line_batch = batch_for_shader(line_shader, 'LINES', {"pos": lines})
+            gpu.state.blend_set('ALPHA')
+            gpu.state.line_width_set(1.5)
+            line_shader.bind()
+            line_shader.uniform_float("color", (0.05, 0.05, 0.05, 0.9))
+            line_batch.draw(line_shader)
+            gpu.state.line_width_set(1.0)
+            gpu.state.blend_set('NONE')
+
+def _live_view_register():
+    global _live_view_handle
+    if _live_view_handle is None:
+        _live_view_handle = bpy.types.SpaceImageEditor.draw_handler_add(
+            _draw_live_view, (), 'WINDOW', 'POST_VIEW')
+
+def _live_view_unregister():
+    global _live_view_handle
+    if _live_view_handle is not None:
+        bpy.types.SpaceImageEditor.draw_handler_remove(_live_view_handle, 'WINDOW')
+        _live_view_handle = None
+
 #######################################
 #  UPDATE TEXS DIRECTORY              #
 #######################################
@@ -362,7 +487,11 @@ def register():
     for key, value in fb_directories.items():
         value.register()
 
+    _live_view_register()
+
 def unregister():
+    _live_view_unregister()
+
     for cls in reversed(op_classes):
         bpy.utils.unregister_class(cls)
 
