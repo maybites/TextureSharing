@@ -183,21 +183,35 @@ class TEXS_PT_Receiving(bpy.types.Panel):
                     image_row = colData.row(align = True)
                     image_row.prop(item, 'texs_image',text='')
 
-                    # NDI and OMT check for new frames on their own (see fbs/fast_upload.py),
-                    # so Rate only applies to Spout/Syphon
-                    if item.streaming_type not in ('NDI', 'OMT'):
+                    # NDI, OMT and Spout check for new frames on their own (see
+                    # fbs/fast_upload.py), so Rate only applies to Syphon
+                    if item.streaming_type == 'SPOUT' and platform.startswith("darwin"):
                         colLabel.label(text='Rate')
                         image_row = colData.row(align = True)
                         image_row.prop(item, 'refresh_rate', text='')
-
-                    colLabel.label(text='Flip')
-                    flip_row = colData.row(align = True)
-                    flip_row.prop(item, 'is_flipped', text='Flip vertically')
 
                     colLabel.label(text='Type')
                     image_row = colData.row(align = True)
                     image_row.prop(item, 'streaming_type', text='')
                     image_row.active = 0
+
+                    # these work while receiving, so they stay active
+                    liveSplit = colsub.column(align=True).split(factor = 0.2)
+                    liveLabel = liveSplit.column(align = True)
+                    liveData = liveSplit.column(align = True)
+
+                    liveLabel.label(text='Flip')
+                    liveData.prop(item, 'is_flipped', text='Flip vertically')
+
+                    if item.streaming_type == 'SPOUT' and platform.startswith("win"):
+                        liveLabel.label(text='GPU')
+                        liveData.prop(item, 'gpu_receive', text='GPU receive')
+
+                    client = operators.receiver_client(item) if item.enable else None
+                    if client is not None and hasattr(client, 'fps'):
+                        path = getattr(client, 'path', '')
+                        liveLabel.label(text='')
+                        liveData.label(text=f"Receiving {client.fps:.0f} fps" + (f" | {path}" if path else ''))
 
                 index = index + 1
 

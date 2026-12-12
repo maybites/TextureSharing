@@ -12,7 +12,7 @@ from ..fast_upload import ImageUploader, FrameClock, POLL_INTERVAL
 
 import time
 
-# how long setup() waits for the source to connect before carrying on
+# after this long without a connection, say so once in the console
 CONNECT_TIMEOUT = 5.0
 
 
@@ -32,6 +32,7 @@ class NDIReceiver(FrameBufferSharingClient):
 		self.video_frame = None
 		self.uploader = ImageUploader()
 		self.clock = FrameClock()
+		self._connect_deadline = None
 
 	# live numbers (not shown in the panel yet; handy for testing and a future readout)
 	@property
@@ -59,14 +60,9 @@ class NDIReceiver(FrameBufferSharingClient):
 				self.receiver.set_source(source)
 				self.source = source
 				
-				# Wait for the connection, but not forever: a source that never
-				# connects would otherwise freeze Blender here
-				deadline = time.perf_counter() + CONNECT_TIMEOUT
-				while not self.receiver.is_connected():
-					if time.perf_counter() > deadline:
-						logging.warning(f"NDI source '{self.name}' did not connect within {CONNECT_TIMEOUT:.0f} s; frames will show up once it does")
-						break
-					time.sleep(0.01)
+				# Don't wait for the connection here: that held up Blender's UI. The
+				# timer checks it instead and starts uploading once it is there.
+				self._connect_deadline = time.perf_counter() + CONNECT_TIMEOUT
 
 	def has_new_frame(self) -> bool:
 		if not self.receiver:
@@ -96,6 +92,13 @@ class NDIReceiver(FrameBufferSharingClient):
 		self.uploader.tick(image)
 		if not self.receiver:
 			return POLL_INTERVAL
+		if self._connect_deadline is not None:
+			if not self.receiver.is_connected():
+				if time.perf_counter() > self._connect_deadline:
+					logging.warning(f"NDI source '{self.name}' has not connected after {CONNECT_TIMEOUT:.0f} s; frames will show up once it does")
+					self._connect_deadline = None
+				return POLL_INTERVAL
+			self._connect_deadline = None
 
 		# frame sync always hands back a frame, repeating the last one until a
 		# new one arrives, so use its timestamp to upload each frame only once

@@ -43,8 +43,15 @@ class TEXS_PG_image_texshare_settings(bpy.types.PropertyGroup):
     is_flipped : bpy.props.BoolProperty(
         name = "isflipped",
         default = 0,
-        description = "Inidicates if the texture is flipped when sharing is active"
-    )   
+        description = "Turns the received image upside down. Off: the image comes in the right way up"
+    )
+    gpu_receive : bpy.props.BoolProperty(
+        name = "GPU receive",
+        default = True,
+        description = "Spout on Windows: copy frames straight into the image's GPU texture (much faster). "
+                      "EEVEE, the viewport and the Image editor show it; Cycles and saving the image "
+                      "need the pixels in RAM, so untick it for those"
+    )
     name : bpy.props.StringProperty(
         name="Name", 
         default="TextureReceiver"
@@ -74,7 +81,7 @@ class TEXS_PG_image_texshare_settings(bpy.types.PropertyGroup):
     refresh_rate : bpy.props.IntProperty(
         name = "frame_refresh_rate",
         default = 100,
-        description = "Refresh rate for the incomming frames in milliseconds"
+        description = "Refresh rate for the incoming frames in milliseconds (Syphon only; NDI, OMT and Spout check for new frames on their own)"
     )
 
 class TEXS_PG_camera_texshare_settings(bpy.types.PropertyGroup):
